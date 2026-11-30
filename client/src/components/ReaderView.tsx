@@ -79,6 +79,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [displayModeToast, setDisplayModeToast] = useState<string | null>(null);
   const lastScrollY = useRef(0);
   const toastTimeoutRef = useRef<any>(null);
+  const isAutoNavigatingRef = useRef(false);
+
+  useEffect(() => {
+    isAutoNavigatingRef.current = false;
+  }, [chapter.id]);
 
   // Autoplay popup & execution state (matches Image 2)
   const [autoplayMenuOpen, setAutoplayMenuOpen] = useState(false);
@@ -182,8 +187,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         const pct = Math.min(100, Math.max(0, (currentY / docHeight) * 100));
         setScrollProgress(pct);
 
-        // Infinite scroll: auto load next chapter near bottom if enabled
-        if (settings.infiniteScrollEnabled && pct >= 98 && !isFetchingNext && !isChapterTranslating) {
+        // Auto-continue into next chapter when reaching bottom (>= 98% or within 120px of bottom)
+        const shouldContinue = settings.continueNextChapter !== false || settings.infiniteScrollEnabled;
+        if (
+          shouldContinue &&
+          (pct >= 98 || window.innerHeight + currentY >= document.documentElement.scrollHeight - 120) &&
+          !isAutoNavigatingRef.current &&
+          !isFetchingNext &&
+          !isChapterTranslating
+        ) {
+          isAutoNavigatingRef.current = true;
           handleNextClick();
         }
       }
@@ -193,15 +206,49 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, [settings.infiniteScrollEnabled, isFetchingNext, isChapterTranslating]);
+  }, [settings.infiniteScrollEnabled, settings.continueNextChapter, isFetchingNext, isChapterTranslating]);
 
-  // Tap on text area toggles controls visibility
+  // Tap on text area toggles controls visibility or turns page
   const handleContentClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
-    if (target.closest('button') || target.closest('a') || target.closest('input') || target.closest('nav') || target.closest('header')) {
+    if (
+      target.closest('button') ||
+      target.closest('a') ||
+      target.closest('input') ||
+      target.closest('nav') ||
+      target.closest('header') ||
+      target.closest('[role="dialog"]')
+    ) {
       return;
     }
-    setControlsVisible((prev) => !prev);
+
+    if (settings.scrollingBehavior === 'page') {
+      const clickX = e.clientX;
+      const screenWidth = window.innerWidth;
+      // Right 35% -> Turn page forward
+      if (clickX > screenWidth * 0.65) {
+        if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80) {
+          handleNextClick();
+        } else {
+          window.scrollBy({ top: window.innerHeight * 0.85, behavior: 'smooth' });
+        }
+        return;
+      }
+      // Left 35% -> Turn page backward
+      if (clickX < screenWidth * 0.35) {
+        if (window.scrollY <= 40 && prevChapter) {
+          handlePrevClick();
+        } else {
+          window.scrollBy({ top: -window.innerHeight * 0.85, behavior: 'smooth' });
+        }
+        return;
+      }
+      // Center 30% -> Toggle controls visibility
+      setControlsVisible((prev) => !prev);
+    } else {
+      // Smooth scrolling mode: Tap anywhere toggles controls
+      setControlsVisible((prev) => !prev);
+    }
   };
 
   // Cycle display mode on 文/A button click
