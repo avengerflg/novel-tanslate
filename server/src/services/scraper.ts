@@ -12,9 +12,9 @@ export interface ScrapedChapter {
 
 export function stripInjectedAds(text: string): string {
   if (!text) return '';
-  const adPattern = /(?:[“"”]?(?:喂，?萧[琰炎]|七年前[，,]?\s*艾米丽|萧[琰炎]一听到[“"”]艾米丽|艾米丽大酒店)|为您提供大神.*最快更新|网页版章节内容慢，请下载|没有了\s*\n\s*目录).*$/s;
+  const adPattern = /(?:[“"”]?(?:喂，?萧[琰炎]|七年前[，,]?\s*艾米丽|萧[琰炎]一听到[“"”]艾米丽|艾米丽大酒店)|想他萧[琰炎]|为您提供大神.*最快更新|网页版章节内容慢，请下载|没有了\s*\n\s*目录).*$/s;
   let clean = text.replace(adPattern, '').trim();
-  clean = clean.replace(/(?:目录|提示：可使用键盘.*|A-|A\+|报错|手机上看|分享|Facebook|Twitter).*$/s, '').trim();
+  clean = clean.replace(/\n\s*(?:提示：可使用键盘.*|目录|上一章|下一章)\s*$/s, '').trim();
   return clean;
 }
 
