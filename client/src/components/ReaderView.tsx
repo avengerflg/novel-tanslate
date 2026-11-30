@@ -106,16 +106,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const autoScrollRef = useRef<number | null>(null);
 
-  // Split content into clean paragraphs
-  const rawParagraphs = (chapter.rawChineseContent || '')
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
+  // Helper to filter out rogue pirate site ad stories (Emily Hotel / 萧琰 / 艾米丽)
+  const filterAdContent = (text: string, isEnglish: boolean) => {
+    if (!text) return [];
+    const adPattern = isEnglish
+      ? /(?:[“"”]?(?:Hey,?\s*(?:is\s*that\s*you,?\s*)?Xiao\s*Yan|The\s*girl\s*from\s*(?:the\s*)?Emily|Upon\s*hearing\s*the\s*name\s*["“]?Emily|As\s*soon\s*as\s*Xiao\s*Yan\s*heard|Hearing\s*the\s*words\s*["“]?Emily|Hearing\s*the\s*name\s*["“]?Emily|Emily\s*(?:Grand\s*)?Hotel|Seven\s*years\s*ago,?\s*(?:at\s*)?(?:the\s*)?Emily)).*$/si
+      : /(?:[“"”]?(?:喂，?萧[琰炎]|七年前[，,]?\s*艾米丽|萧[琰炎]一听到[“"”]艾米丽|艾米丽大酒店)|为您提供大神.*最快更新|网页版章节内容慢，请下载|没有了\s*\n\s*目录).*$/s;
+    const cleanText = text.replace(adPattern, '').trim();
+    return cleanText
+      .split(/\n+/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+  };
 
-  const translatedParagraphs = (chapter.translatedContent || '')
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
+  // Split content into clean paragraphs
+  const rawParagraphs = filterAdContent(chapter.rawChineseContent || '', false);
+  const translatedParagraphs = filterAdContent(chapter.translatedContent || '', true);
 
   // Clean chapter title: removes repetitive "Chapter 26:", "Ch. 26", "第26章", etc.
   const cleanTitle = (rawTitle?: string) => {

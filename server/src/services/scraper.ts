@@ -10,6 +10,14 @@ export interface ScrapedChapter {
   currentUrl: string;
 }
 
+export function stripInjectedAds(text: string): string {
+  if (!text) return '';
+  const adPattern = /(?:[“"”]?(?:喂，?萧[琰炎]|七年前[，,]?\s*艾米丽|萧[琰炎]一听到[“"”]艾米丽|艾米丽大酒店)|为您提供大神.*最快更新|网页版章节内容慢，请下载|没有了\s*\n\s*目录).*$/s;
+  let clean = text.replace(adPattern, '').trim();
+  clean = clean.replace(/(?:目录|提示：可使用键盘.*|A-|A\+|报错|手机上看|分享|Facebook|Twitter).*$/s, '').trim();
+  return clean;
+}
+
 const USER_AGENTS = [
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
@@ -143,7 +151,7 @@ export async function scrapeViaJinaProxy(url: string): Promise<ScrapedChapter> {
   return {
     novelTitle: novelTitle || 'Web Novel',
     chapterTitle: chapterTitle || 'Chapter',
-    content: lines.join('\n\n'),
+    content: stripInjectedAds(lines.join('\n\n')),
     nextUrl,
     prevUrl,
     currentUrl: url
@@ -194,6 +202,7 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
 
   // Helper to clean noise and advertising lines
   const cleanContentLines = (raw: string): string => {
+    raw = stripInjectedAds(raw);
     const filterKeywords = [
       '请记住本书首发域名',
       '最新章节',
@@ -447,7 +456,7 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
     cleanLines.push(line);
   }
 
-  const cleanedContent = cleanLines.join('\n\n');
+  const cleanedContent = stripInjectedAds(cleanLines.join('\n\n'));
 
   // Find prev / next links
   let prevUrl: string | undefined;

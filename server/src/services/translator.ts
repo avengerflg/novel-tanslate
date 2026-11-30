@@ -59,6 +59,10 @@ Output JSON format strictly:
   ]
 }`;
 
+  const cleanChineseContent = (req.chineseContent || '')
+    .replace(/(?:[“"”]?(?:喂，?萧[琰炎]|七年前[，,]?\s*艾米丽|萧[琰炎]一听到[“"”]艾米丽|艾米丽大酒店)|为您提供大神.*最快更新|网页版章节内容慢，请下载|没有了\s*\n\s*目录).*$/s, '')
+    .trim();
+
   const userPrompt = `### KNOWN GLOSSARY (STRICT MEMORY):
 ${glossaryText}
 
@@ -66,7 +70,7 @@ ${glossaryText}
 ${req.chineseTitle || 'Untitled'}
 
 ### INPUT CHINESE CHAPTER CONTENT:
-${req.chineseContent}
+${cleanChineseContent}
 
 Translate the chapter now following all instructions. Return strictly valid JSON.`;
 
@@ -104,6 +108,12 @@ function extractAndParseJson(rawText: string): any {
     }
     return null;
   }
+}
+
+function cleanTranslatedText(text: string): string {
+  if (!text) return '';
+  const transAdPattern = /(?:[“"”]?(?:Hey,?\s*(?:is\s*that\s*you,?\s*)?Xiao\s*Yan|The\s*girl\s*from\s*(?:the\s*)?Emily|Upon\s*hearing\s*the\s*name\s*["“]?Emily|As\s*soon\s*as\s*Xiao\s*Yan\s*heard|Hearing\s*the\s*words\s*["“]?Emily|Hearing\s*the\s*name\s*["“]?Emily|Emily\s*(?:Grand\s*)?Hotel|Seven\s*years\s*ago,?\s*(?:at\s*)?(?:the\s*)?Emily)).*$/si;
+  return text.replace(transAdPattern, '').trim();
 }
 
 export async function translateChapter(req: TranslationRequest): Promise<TranslationResult> {
@@ -172,12 +182,12 @@ export async function translateChapter(req: TranslationRequest): Promise<Transla
     if (parsed) {
       return {
         translatedTitle: parsed.translatedTitle || req.chineseTitle,
-        translatedContent: parsed.translatedContent || rawText,
+        translatedContent: cleanTranslatedText(parsed.translatedContent || rawText),
         newGlossaryTerms: Array.isArray(parsed.newGlossaryTerms) ? parsed.newGlossaryTerms : []
       };
     }
 
-    const cleanedRawText = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const cleanedRawText = cleanTranslatedText(rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim());
     return {
       translatedTitle: req.chineseTitle,
       translatedContent: cleanedRawText,
@@ -288,12 +298,12 @@ export async function translateChapter(req: TranslationRequest): Promise<Transla
   if (parsed) {
     return {
       translatedTitle: parsed.translatedTitle || req.chineseTitle,
-      translatedContent: parsed.translatedContent || rawText,
+      translatedContent: cleanTranslatedText(parsed.translatedContent || rawText),
       newGlossaryTerms: Array.isArray(parsed.newGlossaryTerms) ? parsed.newGlossaryTerms : []
     };
   }
 
-  const cleanedRawText = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const cleanedRawText = cleanTranslatedText(rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim());
   return {
     translatedTitle: req.chineseTitle,
     translatedContent: cleanedRawText,
