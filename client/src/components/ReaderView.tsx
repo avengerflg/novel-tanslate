@@ -20,7 +20,8 @@ import {
   Languages,
   Scroll,
   Volume2,
-  X
+  X,
+  ArrowUp
 } from 'lucide-react';
 
 interface ReaderViewProps {
@@ -80,9 +81,20 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const lastScrollY = useRef(0);
   const toastTimeoutRef = useRef<any>(null);
   const isAutoNavigatingRef = useRef(false);
+  const [autoContinueCountdown, setAutoContinueCountdown] = useState<number | null>(null);
+  const autoContinueTimerRef = useRef<any>(null);
+
+  const cancelAutoContinue = () => {
+    if (autoContinueTimerRef.current) {
+      clearInterval(autoContinueTimerRef.current);
+      autoContinueTimerRef.current = null;
+    }
+    setAutoContinueCountdown(null);
+    isAutoNavigatingRef.current = false;
+  };
 
   useEffect(() => {
-    isAutoNavigatingRef.current = false;
+    cancelAutoContinue();
   }, [chapter.id]);
 
   // Autoplay popup & execution state (matches Image 2)
@@ -193,17 +205,37 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         const pct = Math.min(100, Math.max(0, (currentY / docHeight) * 100));
         setScrollProgress(pct);
 
-        // Auto-continue into next chapter when reaching bottom (>= 98% or within 120px of bottom)
-        const shouldContinue = settings.continueNextChapter !== false || settings.infiniteScrollEnabled;
+        // Auto-continue countdown into next chapter when reaching bottom (>= 98.5% or within 100px of bottom)
+        const shouldContinue = settings.continueNextChapter !== false;
+        const isNearBottom = pct >= 98.5 || (window.innerHeight + currentY >= document.documentElement.scrollHeight - 100);
+
         if (
           shouldContinue &&
-          (pct >= 98 || window.innerHeight + currentY >= document.documentElement.scrollHeight - 120) &&
+          isNearBottom &&
           !isAutoNavigatingRef.current &&
           !isFetchingNext &&
           !isChapterTranslating
         ) {
-          isAutoNavigatingRef.current = true;
-          handleNextClick();
+          if (autoContinueTimerRef.current === null && autoContinueCountdown === null) {
+            let count = 3;
+            setAutoContinueCountdown(3);
+            autoContinueTimerRef.current = setInterval(() => {
+              count -= 1;
+              if (count <= 0) {
+                if (autoContinueTimerRef.current) {
+                  clearInterval(autoContinueTimerRef.current);
+                  autoContinueTimerRef.current = null;
+                }
+                setAutoContinueCountdown(null);
+                isAutoNavigatingRef.current = true;
+                handleNextClick();
+              } else {
+                setAutoContinueCountdown(count);
+              }
+            }, 1000);
+          }
+        } else if (pct < 94 && autoContinueTimerRef.current) {
+          cancelAutoContinue();
         }
       }
 
@@ -211,8 +243,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, [settings.infiniteScrollEnabled, settings.continueNextChapter, isFetchingNext, isChapterTranslating]);
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (autoContinueTimerRef.current) {
+        clearInterval(autoContinueTimerRef.current);
+      }
+    };
+  }, [settings.infiniteScrollEnabled, settings.continueNextChapter, isFetchingNext, isChapterTranslating, autoContinueCountdown]);
 
   // Tap on text area toggles controls visibility or turns page
   const handleContentClick = (e: React.MouseEvent) => {
@@ -478,6 +515,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       : 'font-serif';
 
   const handleNextClick = async () => {
+    cancelAutoContinue();
     stopAllAutoplay();
     if (nextChapter) {
       onNavigateChapter(nextChapter.id);
@@ -497,6 +535,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   };
 
   const handlePrevClick = () => {
+    cancelAutoContinue();
     stopAllAutoplay();
     if (prevChapter) {
       onNavigateChapter(prevChapter.id);
@@ -507,15 +546,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   return (
     <div
       onClick={handleContentClick}
-      className={`min-h-[100dvh] pb-32 sm:pb-36 transition-colors duration-200 theme-${settings.theme} relative`}
+      className={`min-h-[100dvh] pb-36 sm:pb-44 transition-colors duration-200 theme-${settings.theme} relative`}
     >
       
       {/* Top Reading Progress Bar */}
       <div className="fixed top-0 left-0 right-0 h-1 bg-white/[0.06] z-50 pointer-events-none">
         <div
-          className="h-full bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 transition-all duration-150"
+          className="h-full bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 transition-all duration-150 relative"
           style={{ width: `${scrollProgress}%` }}
-        />
+        >
+          <div className="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_8px_#f59e0b]" />
+        </div>
       </div>
 
       {/* ── Top Header (Exact Kayn Scans Style) ── */}
@@ -769,56 +810,133 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             </div>
           )}
 
-          {/* Bottom Desktop Chapter Nav */}
-          <footer className="mt-16 pt-8 border-t border-white/[0.08] flex items-center justify-between gap-4">
-            <button
-              type="button"
-              onClick={handlePrevClick}
-              disabled={!prevChapter}
-              className="px-5 py-3 rounded-2xl bg-[#14161d] hover:bg-[#1a1d26] border border-white/[0.08] text-xs font-semibold text-slate-200 flex items-center gap-2 transition disabled:opacity-30 disabled:pointer-events-none touch-active"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              <span>Previous Chapter</span>
-            </button>
+          {/* ── Friendly End-of-Chapter Completion Card ── */}
+          <div className="mt-20 pt-10 pb-16 border-t border-white/[0.08] flex flex-col items-center select-none">
+            {/* Elegant Completion Badge */}
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-semibold mb-6 shadow-sm">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <span>Chapter {chapter.index} Finished</span>
+            </div>
 
-            <span className="text-xs text-slate-500 font-mono">
-              {Math.round(scrollProgress)}% read
-            </span>
-
-            <button
-              type="button"
-              onClick={handleNextClick}
-              disabled={!nextChapter && !chapter.nextUrl && !computedNextUrl}
-              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-extrabold text-xs shadow-lg shadow-amber-500/20 flex items-center gap-2 transition disabled:opacity-30 disabled:pointer-events-none touch-active"
-            >
-              {isFetchingNext ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Fetching...</span>
-                </>
-              ) : nextChapter ? (
-                <>
-                  <span>
-                    Next Chapter{' '}
-                    {nextChapter.status === 'translated' || (nextChapter.translatedContent && nextChapter.translatedContent.length > 20)
-                      ? '(Ready ✓)'
-                      : nextChapter.status === 'translating'
-                      ? '(Translating...)'
-                      : ''}
+            {/* Next Chapter Card */}
+            {nextChapter || chapter.nextUrl || computedNextUrl ? (
+              <div className="w-full max-w-md bg-gradient-to-b from-[#181a24] to-[#12141c] border border-white/[0.1] rounded-3xl p-5 sm:p-6 shadow-2xl shadow-black/60 text-center space-y-4">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
+                    Up Next
                   </span>
-                  <ChevronRight className="w-4 h-4" />
-                </>
-              ) : chapter.nextUrl || computedNextUrl ? (
-                <>
-                  <Globe className="w-4 h-4" />
-                  <span>Fetch Next Web Chapter</span>
-                  <ChevronRight className="w-4 h-4" />
-                </>
-              ) : (
-                <span>End of Novel</span>
-              )}
-            </button>
-          </footer>
+                  <h3 className="text-base sm:text-lg font-bold text-slate-100 mt-1 line-clamp-2">
+                    {nextChapter ? `Chapter ${nextChapter.index}: ${cleanTitle(nextChapter.translatedTitle || nextChapter.chineseTitle) || 'Next Chapter'}` : `Chapter ${chapter.index + 1}`}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1 flex items-center justify-center gap-1.5">
+                    {nextChapter?.status === 'translated' || (nextChapter?.translatedContent && nextChapter.translatedContent.length > 20) ? (
+                      <span className="text-emerald-400 font-medium flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Ready to read
+                      </span>
+                    ) : isFetchingNext ? (
+                      <span className="text-amber-400 font-medium flex items-center gap-1 animate-pulse">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Preparing next chapter...
+                      </span>
+                    ) : (
+                      <span>Tap below to start reading</span>
+                    )}
+                  </p>
+                </div>
+
+                {/* Auto-Continue Countdown Pill */}
+                {autoContinueCountdown !== null && (
+                  <div className="flex items-center justify-center gap-3 py-1 animate-in fade-in">
+                    <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold shadow-sm">
+                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                      <span>Next chapter in {autoContinueCountdown}s...</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={cancelAutoContinue}
+                      className="px-3 py-2 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 transition touch-active"
+                    >
+                      Pause
+                    </button>
+                  </div>
+                )}
+
+                {/* Primary Action Button */}
+                <button
+                  type="button"
+                  onClick={handleNextClick}
+                  disabled={isFetchingNext}
+                  className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-black font-extrabold text-sm sm:text-base shadow-xl shadow-amber-500/25 flex items-center justify-center gap-2 transition touch-active active:scale-[0.98]"
+                >
+                  {isFetchingNext ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-black" />
+                      <span>Loading Chapter...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Continue Chapter {nextChapter?.index || (chapter.index + 1)}</span>
+                      <ChevronRight className="w-5 h-5 stroke-[2.5]" />
+                    </>
+                  )}
+                </button>
+
+                {/* Secondary Navigation Row */}
+                <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-xs text-slate-400">
+                  {prevChapter ? (
+                    <button
+                      type="button"
+                      onClick={handlePrevClick}
+                      className="hover:text-slate-200 flex items-center gap-1 transition p-1 touch-active"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      <span>Ch. {prevChapter.index}</span>
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                    className="hover:text-amber-400 flex items-center gap-1 transition p-1 touch-active"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                    <span>Top</span>
+                  </button>
+
+                  {onOpenDrawer && (
+                    <button
+                      type="button"
+                      onClick={onOpenDrawer}
+                      className="hover:text-slate-200 flex items-center gap-1 transition p-1 touch-active"
+                    >
+                      <Menu className="w-4 h-4" />
+                      <span>Chapters</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="p-6 rounded-3xl bg-[#14161f] border border-white/[0.08] text-center max-w-sm space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center mx-auto text-xl">
+                  🎉
+                </div>
+                <h3 className="text-base font-bold text-slate-100">You're All Caught Up!</h3>
+                <p className="text-xs text-slate-400">
+                  You've reached the latest chapter for this novel.
+                </p>
+                {onBackToDetail && (
+                  <button
+                    type="button"
+                    onClick={onBackToDetail}
+                    className="mt-2 px-5 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.12] text-xs font-semibold text-slate-200 transition touch-active"
+                  >
+                    Back to Novel
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </article>
 
@@ -938,17 +1056,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       )}
 
-      {/* ── Floating Mobile Bar (Matches Image 1 Exactly!) ── */}
+      {/* ── Floating Mobile Bar ── */}
       <nav
         aria-label="Floating Reader Navigation"
-        className={`fixed z-50 bg-[#14161e]/95 backdrop-blur-xl border border-white/[0.12] rounded-full px-3 py-2 flex items-center gap-1.5 shadow-2xl shadow-black/80 max-w-[94vw] transition-all duration-300 ease-in-out ${
+        className={`fixed z-50 bg-[#10121a]/95 backdrop-blur-2xl border border-white/[0.12] rounded-full px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center justify-between gap-1 sm:gap-2 shadow-2xl shadow-black/90 transition-all duration-300 ease-in-out ${
           controlsVisible
             ? 'opacity-100 pointer-events-auto'
             : 'opacity-0 pointer-events-none'
         }`}
         style={{
           left: '50%',
-          bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+          bottom: 'max(1rem, calc(0.75rem + env(safe-area-inset-bottom, 0px)))',
           transform: controlsVisible
             ? 'translateX(-50%) translateY(0)'
             : 'translateX(-50%) translateY(140%)'
@@ -960,7 +1078,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           onClick={handlePrevClick}
           disabled={!prevChapter}
           aria-label="Previous Chapter"
-          className="w-10 h-10 rounded-full flex items-center justify-center text-slate-300 hover:text-white disabled:opacity-20 touch-active transition"
+          className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center text-slate-300 hover:text-white disabled:opacity-20 touch-active transition active:scale-90"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
@@ -970,7 +1088,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           type="button"
           onClick={() => setAutoplayMenuOpen(!autoplayMenuOpen)}
           aria-label="Autoplay"
-          className={`w-10 h-10 rounded-full flex items-center justify-center transition touch-active ${
+          className={`w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition touch-active active:scale-90 ${
             isAutoScrolling || isReadingAloud
               ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30'
               : 'text-slate-300 hover:text-amber-400 hover:bg-white/[0.06]'
@@ -989,7 +1107,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           type="button"
           onClick={handleCycleViewMode}
           aria-label="Display Mode"
-          className={`w-10 h-10 rounded-full flex items-center justify-center transition touch-active ${
+          className={`w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition touch-active active:scale-90 ${
             settings.viewMode === 'bilingual'
               ? 'text-amber-400 bg-amber-500/10'
               : settings.viewMode === 'raw'
@@ -1006,7 +1124,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           type="button"
           onClick={onOpenReaderSettings}
           aria-label="Reading Settings"
-          className="w-10 h-10 rounded-full flex items-center justify-center text-slate-300 hover:text-amber-400 hover:bg-white/[0.06] transition touch-active"
+          className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center text-slate-300 hover:text-amber-400 hover:bg-white/[0.06] transition touch-active active:scale-90"
           title="Reading Settings"
         >
           <Settings className="w-4 h-4" />
@@ -1018,7 +1136,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             type="button"
             onClick={onOpenDrawer}
             aria-label="Table of Contents"
-            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-300 hover:text-amber-400 hover:bg-white/[0.06] transition touch-active"
+            className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center text-slate-300 hover:text-amber-400 hover:bg-white/[0.06] transition touch-active active:scale-90"
             title="Table of Contents"
           >
             <Menu className="w-4 h-4 stroke-[2.2]" />
@@ -1031,7 +1149,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           onClick={handleNextClick}
           disabled={!nextChapter && !chapter.nextUrl && !computedNextUrl}
           aria-label="Next Chapter"
-          className="w-10 h-10 rounded-full flex items-center justify-center text-amber-400 hover:text-amber-300 disabled:opacity-20 touch-active transition relative"
+          className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center text-amber-400 hover:text-amber-300 disabled:opacity-20 touch-active transition active:scale-90 relative"
           title={
             nextChapter?.status === 'translated' || (nextChapter?.translatedContent && nextChapter.translatedContent.length > 20)
               ? 'Next Chapter (Ready ✓)'
