@@ -158,7 +158,7 @@ export async function scrapeViaJinaProxy(url: string): Promise<ScrapedChapter> {
   };
 }
 
-export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter> {
+export async function scrapeChapterFromUrl(url: string, subpageDepth = 0): Promise<ScrapedChapter> {
   const parsedUrl = new URL(url);
 
   let res: Response | null = null;
@@ -332,7 +332,7 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
   for (const sel of titleSelectors) {
     const el = $(sel).first();
     if (el.length && el.text().trim()) {
-      chapterTitle = el.text().trim();
+      chapterTitle = el.text().trim().replace(/[（(]\d+\/\d+[）)]/g, '').trim();
       break;
     }
   }
@@ -381,6 +381,8 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
 
   // Find content container
   const contentSelectors = [
+    '#booktxt',
+    '.chapter-content',
     '#nr1',
     '#nr',
     '.nr_nr',
@@ -458,9 +460,10 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
 
   const cleanedContent = stripInjectedAds(cleanLines.join('\n\n'));
 
-  // Find prev / next links
+  // Find prev / next links (and handle paginated chapters like xszj.org "下一页")
   let prevUrl: string | undefined;
   let nextUrl: string | undefined;
+  let nextPageUrl: string | undefined;
 
   $('a').each((_, el) => {
     const text = $(el).text().trim();
@@ -472,6 +475,9 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
       if (/上一章|上页|prev|前一章/i.test(text) && !prevUrl) {
         prevUrl = resolved;
       }
+      if (/^下一页$|下一页/i.test(text) && !nextPageUrl && resolved !== url) {
+        nextPageUrl = resolved;
+      }
       if (/下一章|下页|next/i.test(text) && !nextUrl) {
         nextUrl = resolved;
       }
@@ -479,6 +485,23 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
       // ignore invalid URLs
     }
   });
+
+  // If this chapter is paginated across multiple subpages (e.g. "下一页" -> ?page=2, ?page=3), stitch them together
+  let finalContent = cleanedContent;
+  if (nextPageUrl && subpageDepth < 8) {
+    try {
+      await new Promise(r => setTimeout(r, 300));
+      const subResult = await scrapeChapterFromUrl(nextPageUrl, subpageDepth + 1);
+      if (subResult.content) {
+        finalContent = finalContent ? `${finalContent}\n\n${subResult.content}` : subResult.content;
+      }
+      if (subResult.nextUrl) {
+        nextUrl = subResult.nextUrl;
+      }
+    } catch (err) {
+      console.warn(`[Scraper] Failed to fetch subpage ${nextPageUrl}:`, err);
+    }
+  }
 
   // For fanyedao.com, ensure nextUrl and prevUrl are always explicitly correct (all 2000+ chapters)
   if (parsedUrl.hostname.includes('fanyedao.com')) {
@@ -498,7 +521,7 @@ export async function scrapeChapterFromUrl(url: string): Promise<ScrapedChapter>
   return {
     novelTitle,
     chapterTitle: chapterTitle || 'Chapter',
-    content: cleanedContent,
+    content: finalContent,
     prevUrl,
     nextUrl,
     currentUrl: url
